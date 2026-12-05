@@ -58,6 +58,9 @@ pub enum Provider {
     /// for, and not in the listener's order: shown after every source that is.
     #[serde(alias = "MusixmatchRich", alias = "MusixmatchSynced")]
     MusixmatchSaved,
+    /// A local file's own lyrics: its `.lrc` beside it, or its lyrics tag. Never
+    /// asked for online, and not in the listener's order, like `MusixmatchSaved`.
+    LocalFile,
 }
 
 /// How finely a provider's lyrics are timed.
@@ -111,6 +114,7 @@ impl Provider {
             Provider::NeteasePlain => "netease-plain",
             Provider::YoutubePlain => "yt-lyrics",
             Provider::MusixmatchSaved => "musixmatch-saved",
+            Provider::LocalFile => "local-file",
         }
     }
 
@@ -143,6 +147,7 @@ impl Provider {
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
             Provider::MusixmatchSaved => "Musixmatch",
+            Provider::LocalFile => "From file",
         }
     }
 
@@ -166,7 +171,7 @@ impl Provider {
             | Provider::LegatoSynced
             | Provider::NeteaseSynced
             | Provider::OriginalRetimed
-            | Provider::MusixmatchSaved => SyncKind::Line,
+            | Provider::MusixmatchSaved | Provider::LocalFile => SyncKind::Line,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
@@ -246,6 +251,11 @@ impl UnisonCredit {
 }
 
 impl Lyrics {
+    /// A local file's lyrics (`local.rs`).
+    pub fn local(lines: Vec<Line>) -> Option<Self> {
+        Self::new(Provider::LocalFile, lines, None, Vec::new())
+    }
+
     fn new(provider: Provider, lines: Vec<Line>, language: Option<String>, songwriters: Vec<String>) -> Option<Self> {
         if lines.is_empty() {
             return None;
@@ -314,7 +324,9 @@ pub fn usable(l: &Lyrics) -> bool {
 /// left out), then Musixmatch lyrics a download kept.
 pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
     let saved = Some(Provider::MusixmatchSaved).filter(|p| set.get(*p).is_some_and(usable));
-    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(saved).collect()
+    // A local file's own lyrics go first: they're the ones that came with the song.
+    let local = Some(Provider::LocalFile).filter(|p| set.get(*p).is_some_and(usable));
+    local.into_iter().chain(order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p)).chain(saved).collect()
 }
 
 /// The source a song's lyrics come from: its pick when that has lyrics, else the first

@@ -1248,6 +1248,17 @@ pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remov
 
 /// The song menu's items, for menus that add their own (now playing's options).
 pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+    // A local file has no account side: no like, playlist, link or download.
+    if crate::local::is_local(&t.id) {
+        if let Some(path) = crate::local::path(&t.id)
+            && menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder"))
+        {
+            crate::downloads::show_file(&path);
+        }
+        menu_divider(ui);
+        song_actions_rest(ui, t, album, acts);
+        return;
+    }
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -1288,6 +1299,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
 /// has to stay short: like (held to unlike, as the row is), dislike, add to playlist,
 /// copy link, and download or show it in its folder.
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
+    if crate::local::is_local(&t.id) {
+        return;
+    }
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
     ui.horizontal(|ui| {
@@ -1367,7 +1381,7 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, acts: &mut
     if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
         acts.push(Action::Enqueue(t.clone()));
     }
-    if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
+    if !crate::local::is_local(&t.id) && menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
     }
     let album = go_to_album(t, album);

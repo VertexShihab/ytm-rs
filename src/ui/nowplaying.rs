@@ -1995,7 +1995,7 @@ impl CoverClip {
 /// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
 /// with the song.
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
-    if !app.animated_covers {
+    if !app.animated_covers || crate::local::is_local(&track.id) {
         app.drop_cover_clip(now);
         return None;
     }

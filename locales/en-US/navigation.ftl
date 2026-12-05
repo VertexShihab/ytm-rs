@@ -69,3 +69,38 @@ nav-all-downloads = All downloads
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.
+
+# Library › Local: music files in folders on this computer.
+nav-local = Local
+local-add-folder = Add folder
+local-remove-folder = Remove
+local-rescan = Rescan
+local-folders = Folders
+local-search = Search local music
+local-back = Back
+local-empty-title = Your music, on this computer
+local-empty-text = Add a folder and the songs in it show up here, with their albums and artists. They play offline, signed in or not.
+local-counts = { $songs ->
+    [one] 1 song
+   *[other] { $songs } songs
+} · { $albums ->
+    [one] 1 album
+   *[other] { $albums } albums
+} · { $artists ->
+    [one] 1 artist
+   *[other] { $artists } artists
+}
+local-song-count = { $count ->
+    [one] 1 song
+   *[other] { $count } songs
+}
+local-artist-counts = { $albums ->
+    [one] 1 album
+   *[other] { $albums } albums
+} · { $songs ->
+    [one] 1 song
+   *[other] { $songs } songs
+}
+local-scanning = Scanning… { $count } files read
+local-file-missing = That file isn't there any more. Rescan the folder in Library › Local.
+local-unknown-artist = Unknown artist

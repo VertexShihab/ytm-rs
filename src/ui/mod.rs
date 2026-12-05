@@ -21,6 +21,7 @@ mod integrations;
 mod jam;
 mod karaoke;
 mod lists;
+mod local_page;
 mod lyric_prefs;
 mod mini;
 mod notes;
@@ -110,12 +111,14 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+    /// Music files in folders on this computer: offline and signed out too.
+    Local,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
+        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Local,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -129,6 +132,7 @@ impl LibTab {
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
+            Self::Local => crate::tr!("nav-local"),
         }
     }
 }
@@ -147,7 +151,7 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, Page); 11] = [
+pub(super) const START_PAGES: [(&str, Page); 12] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
     ("library", Page::Library(LibTab::Playlists)),
@@ -159,6 +163,7 @@ pub(super) const START_PAGES: [(&str, Page); 11] = [
     ("history", Page::Library(LibTab::History)),
     ("uploads", Page::Library(LibTab::Uploads)),
     ("downloads", Page::Library(LibTab::Downloads)),
+    ("local", Page::Library(LibTab::Local)),
 ];
 
 fn start_page_label(page: &Page) -> String {
@@ -179,7 +184,7 @@ fn start_choice(saved: &str) -> Page {
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
+        Page::Library(t) if !logged_in && !matches!(t, LibTab::Downloads | LibTab::Local) => Page::Home,
         p => p.clone(),
     }
 }
@@ -595,6 +600,8 @@ pub struct App {
     downloads: Option<Vec<Track>>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
+    /// Library › Local: the folders' songs and which of its views is showing.
+    local: local_page::State,
     offline_playlists: offline_playlists::Snapshots,
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
@@ -1056,6 +1063,7 @@ impl App {
             crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
             get("download_opus_only").is_some_and(|v| v == "1"),
         );
+        crate::local::init(backend.data_dir());
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
@@ -1167,6 +1175,7 @@ impl App {
             history: None,
             uploads: None,
             downloads: None,
+            local: local_page::State::default(),
             downloads_seen: 0,
             offline_playlists,
             offline_playlist_scope,
@@ -1688,6 +1697,8 @@ impl App {
                 self.all_downloaded.clear();
                 None
             }
+            // On this computer too: its index is already here.
+            Page::Library(LibTab::Local) => None,
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
@@ -1702,7 +1713,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads) => true,
+            Page::Library(LibTab::Downloads | LibTab::Local) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };

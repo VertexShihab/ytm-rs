@@ -68,7 +68,14 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
     app.related.sync_account(app.backend.api().epoch());
     let Some(video) = app.playing_id().map(str::to_owned) else { return };
     if app.related.video.as_ref() != Some(&video) {
-        app.backend.request(app.related.request(video.clone()));
+        if crate::local::is_local(&video) {
+            // A local file has no related songs online.
+            app.related.video = Some(video.clone());
+            app.related.load = Load::Empty;
+            app.related.shelves.clear();
+        } else {
+            app.backend.request(app.related.request(video.clone()));
+        }
     }
     match app.related.load {
         Load::Loading => {

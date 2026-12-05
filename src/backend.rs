@@ -1641,7 +1641,7 @@ impl Backend {
                         Err(e) => {
                             let id = key.clone();
                             async {
-                                let saved = tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await?.ok_or(e)?;
+                                let saved = tokio::task::spawn_blocking(move || crate::downloads::cover(&id).or_else(|| crate::local::cover(&id))).await?.ok_or(e)?;
                                 anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&saved)).await??))
                             }
                             .await
@@ -2103,6 +2103,14 @@ impl Backend {
     /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
     /// (offline too), and saved again from a fresh look in the background.
     async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+        if crate::local::is_local(&t.id) {
+            let id = t.id.clone();
+            if let Ok(Some(set)) = tokio::task::spawn_blocking(move || crate::local::lyrics(&id)).await {
+                return set;
+            }
+            // No lyrics with the file: the usual sources, by name.
+            return self.fetch_lyrics(t).await;
+        }
         if crate::downloads::path(&t.id).is_none() {
             return self.fetch_lyrics(t).await;
         }
@@ -2172,7 +2180,12 @@ impl Backend {
             bare_song: &bare_song,
             main_artist: &main_artist,
         };
-        let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await.unwrap_or_else(|e| {
+        let fetched = if crate::local::is_local(&t.id) {
+            self.lyrics.fetch(&query, async { anyhow::Ok(None) }).await
+        } else {
+            self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await
+        };
+        let mut set = fetched.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
             LyricsSet::default()
         });
@@ -2344,7 +2357,7 @@ impl Backend {
         let shared2 = shared.clone();
         // Refused before it started: it opens again, from the next source in line.
         let reopen = (self.clone(), listed.to_owned(), report);
-        let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
+        let report = (report && self.is_logged_in() && reports_plays() && !crate::local::is_local(video_id)).then(|| (self.clone(), video_id.to_owned()));
         let open = move || -> anyhow::Result<crate::audio::TrackDecoder> {
             let mut d = stream::decoder(shared.clone(), seek)?;
             if seek {
@@ -2686,6 +2699,12 @@ impl Backend {
 
     /// The saved download, or a stream URL to download from.
     async fn find_stream(&self, video_id: &str) -> anyhow::Result<Found> {
+        // A local file plays from disk, like a downloaded song.
+        if crate::local::is_local(video_id) {
+            let id = video_id.to_owned();
+            let shared = tokio::task::spawn_blocking(move || crate::local::open(&id)).await?;
+            return shared.map(Found::Saved).ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("local-file-missing")));
+        }
         let id = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));

@@ -307,6 +307,9 @@ impl App {
             return;
         }
         let Some(t) = self.current().cloned() else { return };
+        if crate::local::is_local(&t.id) {
+            return;
+        }
         self.smart_seed = Some(t.id.clone());
         self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
     }
@@ -554,7 +557,7 @@ impl App {
     /// The current song's music video, for its Song/Video switch. Asked for the first
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
-        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+        let t = self.current().filter(|t| !t.has_video() && !self.jam.active() && !crate::local::is_local(&t.id))?;
         if !self.music_videos.contains_key(&t.id) {
             let t = t.clone();
             if self.music_videos.len() >= 1000 {
@@ -711,7 +714,7 @@ impl App {
         let Some(m) = &mut self.media else { return };
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
-        let art = backend::art_url(&track);
+        let art = backend::art_url(&track).filter(|u| !u.starts_with(crate::images::FILE_COVER));
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
             self.fetch_media_cover(track.id.clone(), url);
@@ -732,6 +735,10 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
+        // No radio follows a local file.
+        if self.current().is_some_and(|t| crate::local::is_local(&t.id)) {
+            return;
+        }
         if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
@@ -998,6 +1005,9 @@ impl App {
         }
         // What plays: a song version's segments are its own.
         let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
+        if crate::local::is_local(&video_id) {
+            return;
+        }
         self.backend.request(Req::Segments { video_id });
     }
 

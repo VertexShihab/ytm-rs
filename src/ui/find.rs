@@ -241,6 +241,7 @@ fn list_id(page: &Page) -> Option<String> {
         Page::Library(LibTab::History) => "history",
         Page::Library(LibTab::Uploads) => "uploads",
         Page::Library(LibTab::Downloads) => "downloads",
+        Page::Library(LibTab::Local) => "local",
         Page::Library(LibTab::Playlists) => "playlists",
         Page::Library(LibTab::Albums) => "albums",
         Page::Library(LibTab::Artists) => "artists",

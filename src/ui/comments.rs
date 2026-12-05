@@ -350,8 +350,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let st = &mut *guard;
     // Another song: its own comments, asked for only now that the panel shows.
     if st.video.as_deref() != Some(video.as_str()) {
-        *st = State { video: Some(video.clone()), ..Default::default() };
-        app.backend.request(Req::Comments { video_id: video });
+        // A local file has no comments.
+        let load = if crate::local::is_local(&video) { Load::Off } else { Load::Loading };
+        *st = State { video: Some(video.clone()), load, ..Default::default() };
+        if !crate::local::is_local(&video) {
+            app.backend.request(Req::Comments { video_id: video });
+        }
     }
     let mut acts = Vec::new();
     match st.load {

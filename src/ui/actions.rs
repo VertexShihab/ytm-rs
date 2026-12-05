@@ -71,6 +71,51 @@ impl App {
     }
 
     pub(super) fn apply(&mut self, a: Action) {
+        // A local file has no account side: account actions on it do nothing, and
+        // lists going to the account leave local songs out.
+        match &a {
+            Action::Like(t, _)
+            | Action::Dislike(t)
+            | Action::RemoveLike(t)
+            | Action::Download(t)
+            | Action::SongInfo(t)
+                if crate::local::is_local(&t.id) =>
+            {
+                return;
+            }
+            Action::LikeHeard { video_id, .. } if crate::local::is_local(video_id) => return,
+            Action::Share(Target::Song(t)) if crate::local::is_local(&t.id) => return,
+            _ => {}
+        }
+        let a = match a {
+            Action::AddToPlaylist(tracks) => {
+                let tracks: Vec<Track> = tracks.into_iter().filter(|t| !crate::local::is_local(&t.id)).collect();
+                if tracks.is_empty() {
+                    return;
+                }
+                Action::AddToPlaylist(tracks)
+            }
+            Action::LikeMany(tracks, like) => {
+                let tracks: Vec<Track> = tracks.into_iter().filter(|t| !crate::local::is_local(&t.id)).collect();
+                if tracks.is_empty() {
+                    return;
+                }
+                Action::LikeMany(tracks, like)
+            }
+            Action::NewPlaylist(tracks) => {
+                Action::NewPlaylist(tracks.into_iter().filter(|t| !crate::local::is_local(&t.id)).collect())
+            }
+            // No radio for a local file: it plays on its own.
+            Action::Radio(t) | Action::Open(Target::Song(t)) | Action::Mix(t, _) if crate::local::is_local(&t.id) => {
+                if !self.playing_song().is(&t.id) {
+                    self.queue_source = None;
+                    self.radio_pending = None;
+                    self.play_for_radio(t);
+                }
+                return;
+            }
+            a => a,
+        };
         // In someone else's jam, playback changes become requests to the host.
         let a = if self.jam.guest() {
             match jam::guest_action(self, a) {

@@ -137,7 +137,7 @@ impl BytesLoader for HttpImages {
         self.backend.spawn(async move {
             // From the song's file, which is kept anyway: not copied to the disk cache.
             if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
-                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
+                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id).or_else(|| crate::local::cover(&id))).await {
                     Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
                     _ => Entry::Failed("no cover in the file".into(), Instant::now()),
                 };

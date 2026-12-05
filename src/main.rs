@@ -26,6 +26,7 @@ mod discord;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 mod downloads;
+mod local;
 mod hotkeys;
 mod images;
 mod jam;
