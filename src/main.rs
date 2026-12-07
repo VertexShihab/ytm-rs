@@ -125,7 +125,15 @@ fn main() -> eframe::Result {
     // A link (a jam's, or a song, album, artist or playlist on YouTube Music or YouTube):
     // hand it to the running instance if there is one, else open it once this one is up.
     // Before `init_logging`, which would truncate the running instance's log file.
-    if let Some((link, msg)) = deeplink::from_args() {
+    // Audio files to open (a file manager's Open with): the running instance
+    // plays them, or this one does once it's up.
+    let files = deeplink::files_from_args();
+    if !files.is_empty() {
+        if deeplink::forward_to_running(&deeplink::files_message(&files)) {
+            return Ok(());
+        }
+        deeplink::push_files(files);
+    } else if let Some((link, msg)) = deeplink::from_args() {
         if deeplink::forward_to_running(&msg) {
             return Ok(());
         }

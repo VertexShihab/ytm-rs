@@ -26,7 +26,7 @@ pub fn is_local(id: &str) -> bool {
 /// The file formats the library takes: what the decoder can play.
 pub const EXTS: [&str; 9] = ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "oga", "webm"];
 
-fn is_audio(path: &Path) -> bool {
+pub(crate) fn is_audio(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
@@ -149,8 +149,96 @@ pub fn scanning() -> Option<usize> {
     STATE.read().unwrap().as_ref().and_then(|st| st.scanning.as_ref().map(|n| n.load(Ordering::Relaxed)))
 }
 
+/// Songs opened from outside the library (a file manager's Open with, a drop on
+/// the window): known for this run only, never written to the index, so opening
+/// a file doesn't add its folder to the library.
+static OPENED: RwLock<Vec<Song>> = RwLock::new(Vec::new());
+
 fn song_by_id(id: &str) -> Option<Song> {
-    STATE.read().unwrap().as_ref()?.index.songs.iter().find(|s| s.id() == id).cloned()
+    if let Some(song) = STATE.read().unwrap().as_ref().and_then(|st| st.index.songs.iter().find(|s| s.id() == id).cloned()) {
+        return Some(song);
+    }
+    OPENED.read().unwrap().iter().find(|s| s.id() == id).cloned()
+}
+
+/// Play files opened from outside the app: their tags are read on the spot and
+/// the queue is returned with where to start. One file queues its whole folder
+/// (by name, starting at it) so next/previous walk the folder; several files
+/// queue exactly those, in the order given; a folder queues its audio files.
+/// `None` when nothing given is a playable file.
+pub fn open_paths(paths: &[PathBuf]) -> Option<(Vec<Track>, usize)> {
+    let (files, start) = queue_files(paths);
+    if files.is_empty() {
+        return None;
+    }
+    log::info!("opening {} local file(s), starting at {}", files.len(), files[start].display());
+    let songs = read_songs(&files);
+    {
+        let mut opened = OPENED.write().unwrap();
+        let ids: HashSet<String> = songs.iter().map(Song::id).collect();
+        opened.retain(|s| !ids.contains(&s.id()));
+        opened.extend(songs.iter().cloned());
+        // Only this run's queues need them; don't grow without bound.
+        if opened.len() > 5000 {
+            let excess = opened.len() - 5000;
+            opened.drain(..excess);
+        }
+    }
+    Some((songs.iter().map(Song::track).collect(), start))
+}
+
+/// The files an open request queues, and where playback starts in them.
+fn queue_files(paths: &[PathBuf]) -> (Vec<PathBuf>, usize) {
+    let given: Vec<&PathBuf> = paths.iter().filter(|p| p.is_dir() || (p.is_file() && is_audio(p))).collect();
+    // One file: its folder is the queue, as other players do.
+    if let [only] = given[..]
+        && only.is_file()
+        && let Some(parent) = only.parent()
+    {
+        let mut siblings: Vec<PathBuf> = std::fs::read_dir(parent)
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_audio(p)).collect())
+            .unwrap_or_default();
+        siblings.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
+        if let Some(start) = siblings.iter().position(|p| p == only) {
+            return (siblings, start);
+        }
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut seen = HashSet::new();
+    for path in given {
+        if path.is_dir() {
+            let mut found = Vec::new();
+            walk(path, &mut |p| found.push(p.to_path_buf()));
+            found.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
+            for p in found {
+                if seen.insert(p.clone()) {
+                    files.push(p);
+                }
+            }
+        } else if seen.insert(path.clone()) {
+            files.push(path.clone());
+        }
+    }
+    (files, 0)
+}
+
+/// Read every file's tags, a few at a time: a folder queue can be hundreds of
+/// files, and playback shouldn't wait on reading them one by one.
+fn read_songs(files: &[PathBuf]) -> Vec<Song> {
+    let now = crate::unix_secs();
+    let read = |path: &PathBuf| {
+        let (size, modified) = stamp(path);
+        read_song(path, size, modified, now)
+    };
+    if files.len() < 8 {
+        return files.iter().map(read).collect();
+    }
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let chunk = files.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = files.chunks(chunk).map(|part| scope.spawn(move || part.iter().map(read).collect::<Vec<_>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
 }
 
 /// The file a local song plays from, if it's still there.
@@ -448,6 +536,33 @@ mod tests {
             dec.try_seek(std::time::Duration::from_secs(5)).unwrap_or_else(|e| panic!("{}: seek failed: {e}", song.path.display()));
             println!("ok {} {:?} {}ms cover={}", song.path.display(), song.title, song.duration_ms, song.cover);
         }
+    }
+
+    #[test]
+    fn opened_files_queue_their_folder() {
+        let dir = std::env::temp_dir().join(format!("ytm-open-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        for name in ["b Song.mp3", "A song.flac", "cover.jpg", "Sub/c song.wav"] {
+            std::fs::write(dir.join(name), b"not audio").unwrap();
+        }
+        let names = |files: &[PathBuf]| files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        // One file: the folder's audio by name, starting at it (subfolders not in).
+        let (files, start) = queue_files(&[dir.join("b Song.mp3")]);
+        assert_eq!(names(&files), ["A song.flac", "b Song.mp3"]);
+        assert_eq!(start, 1);
+        // Several files: exactly those, in the order given.
+        let (files, start) = queue_files(&[dir.join("b Song.mp3"), dir.join("A song.flac"), dir.join("b Song.mp3")]);
+        assert_eq!(names(&files), ["b Song.mp3", "A song.flac"]);
+        assert_eq!(start, 0);
+        // A folder: its audio, subfolders included.
+        let (files, start) = queue_files(std::slice::from_ref(&dir));
+        assert_eq!(names(&files), ["A song.flac", "b Song.mp3", "c song.wav"]);
+        assert_eq!(start, 0);
+        // Nothing playable: no queue, and a normal launch.
+        assert!(queue_files(&[dir.join("cover.jpg"), dir.join("gone.mp3")]).0.is_empty());
+        assert!(open_paths(&[dir.join("cover.jpg")]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

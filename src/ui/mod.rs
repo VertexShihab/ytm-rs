@@ -2000,11 +2000,21 @@ impl eframe::App for App {
             a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
         }
         self.request_lyric_extras();
-        // Upload: files from the picker, or dropped onto the window.
-        let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
-        files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        // Upload: files from the picker. Dropped audio plays here instead, like
+        // opening it from a file manager; anything else dropped still uploads.
+        let files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
         if !files.is_empty() {
             self.upload_files(files);
+        }
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if !dropped.is_empty() {
+            let (play, upload): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| p.is_dir() || crate::local::is_audio(p));
+            if !play.is_empty() {
+                crate::deeplink::push_files(play);
+            }
+            if !upload.is_empty() {
+                self.upload_files(upload);
+            }
         }
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
@@ -2020,6 +2030,15 @@ impl eframe::App for App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
             self.actions.push(Action::OpenLink(link, false));
+        }
+        for files in crate::deeplink::take_files() {
+            // Opened with audio files: play them, not last session's song.
+            self.resume_on_open_pending = false;
+            self.start_hidden = None;
+            self.bring_back(ctx, wayland);
+            if let Some((tracks, start)) = crate::local::open_paths(&files) {
+                self.actions.push(Action::Play(tracks, start));
+            }
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);

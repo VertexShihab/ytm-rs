@@ -13,10 +13,16 @@ use crate::jam::normalize_code as normalize;
 use crate::link::Link;
 
 static PENDING: Mutex<Vec<Link>> = Mutex::new(Vec::new());
-/// The longest message a later launch hands over: a link with its playlist and start
-/// time and the parameters a share button adds fits easily.
+/// Audio files a launch was asked to open (see `files_from_args`), oldest first.
+static PENDING_FILES: Mutex<Vec<Vec<std::path::PathBuf>>> = Mutex::new(Vec::new());
+/// The longest message a later launch hands over: a link fits easily, and so do
+/// the paths of a multi-selected handful of songs, however long their names.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-const MAX_MSG: usize = 2048;
+const MAX_MSG: usize = 65536;
+/// What a launch opening audio files sends instead of a link: this, then the
+/// paths as a JSON array, so spaces and any language in names survive.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const FILES_MSG: &str = "files:";
 /// A plain later launch asked for the window (see `forward_show`).
 static SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What a plain later launch sends instead of a code.
@@ -84,6 +90,78 @@ pub fn from_args() -> Option<(Link, String)> {
 fn received(msg: &str) -> Option<Link> {
     let msg = msg.trim();
     normalize(msg).map(Link::Jam).or_else(|| crate::link::parse(msg))
+}
+
+/// The audio files (or folders) among the process arguments: what a file
+/// manager's Open with, or a double-click once this app is the default, passes.
+/// Absolute, so a later launch can hand them to the running instance from any
+/// working directory. Anything else (flags, links, missing files) is left out.
+pub fn files_from_args() -> Vec<std::path::PathBuf> {
+    std::env::args_os().skip(1).filter_map(|arg| {
+        let path = std::path::PathBuf::from(&arg);
+        let path = if path.is_dir() || (path.is_file() && crate::local::is_audio(&path)) {
+            path
+        } else {
+            // Some desktops hand over a file:// URL instead of a path.
+            url::Url::parse(&arg.to_string_lossy()).ok()?.to_file_path().ok()?
+        };
+        if !(path.is_dir() || (path.is_file() && crate::local::is_audio(&path))) {
+            return None;
+        }
+        Some(std::path::absolute(&path).unwrap_or(path))
+    }).collect()
+}
+
+/// The message that hands opened files to a running instance.
+pub fn files_message(files: &[std::path::PathBuf]) -> String {
+    let paths: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    format!("{FILES_MSG}{}", serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into()))
+}
+
+fn parse_files_message(msg: &str) -> Option<Vec<std::path::PathBuf>> {
+    let paths: Vec<String> = serde_json::from_str(msg.strip_prefix(FILES_MSG)?).ok()?;
+    let files: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    (!files.is_empty()).then_some(files)
+}
+
+/// Queue files to open for the UI (e.g. from the launch arguments).
+pub fn push_files(files: Vec<std::path::PathBuf>) {
+    PENDING_FILES.lock().unwrap().push(files);
+}
+
+/// Files to open received since the last call, oldest first.
+pub fn take_files() -> Vec<Vec<std::path::PathBuf>> {
+    std::mem::take(&mut *PENDING_FILES.lock().unwrap())
+}
+
+/// One message from a later launch, queued. True when the UI should wake.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn handle(msg: &str) -> bool {
+    let msg = msg.trim();
+    if msg == HERE_MSG {
+        return false;
+    }
+    if msg == SHOW_MSG {
+        log::info!("another launch asked for the window");
+        SHOW.store(true, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    if let Some(files) = parse_files_message(msg) {
+        log::info!("{} file(s) to open from another launch", files.len());
+        push_files(files);
+        return true;
+    }
+    match received(msg) {
+        Some(link) => {
+            log::info!("link received from another launch: {link:?}");
+            push(link);
+            true
+        }
+        None => {
+            log::warn!("single-instance: ignored an invalid message");
+            false
+        }
+    }
 }
 
 /// Queue a link for the UI (e.g. from the launch arguments).
@@ -181,7 +259,6 @@ mod unix {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
 
-    use super::push;
 
     /// The socket's directory, or None if it isn't this user's alone. Anyone can create
     /// files in `/tmp`: a socket another user put there would take our launches (and
@@ -290,23 +367,8 @@ mod unix {
                 log::warn!("single-instance socket: {e}");
                 continue;
             }
-            let msg = msg.trim();
-            if msg == super::HERE_MSG {
-                continue;
-            }
-            if msg == super::SHOW_MSG {
-                log::info!("another launch asked for the window");
-                super::SHOW.store(true, std::sync::atomic::Ordering::Relaxed);
+            if super::handle(&msg) {
                 wake();
-                continue;
-            }
-            match super::received(msg) {
-                Some(link) => {
-                    log::info!("link received from another launch: {link:?}");
-                    push(link);
-                    wake();
-                }
-                None => log::warn!("single-instance socket: ignored an invalid message"),
             }
         }
     }
@@ -325,7 +387,7 @@ mod win {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::core::HSTRING;
 
-    use super::{pipe_name, push};
+    use super::pipe_name;
 
     /// Hand `code` to a running instance. True if one took it.
     pub fn forward_to_running(code: &str) -> bool {
@@ -368,7 +430,7 @@ mod win {
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 0,
-                512,
+                super::MAX_MSG as u32,
                 0,
                 None,
             )
@@ -412,22 +474,8 @@ mod win {
             unsafe {
                 let _ = DisconnectNamedPipe(pipe.0);
             }
-            if String::from_utf8_lossy(&msg).trim() == super::HERE_MSG {
-                continue;
-            }
-            if String::from_utf8_lossy(&msg).trim() == super::SHOW_MSG {
-                log::info!("another launch asked for the window");
-                super::SHOW.store(true, std::sync::atomic::Ordering::Relaxed);
+            if super::handle(&String::from_utf8_lossy(&msg)) {
                 wake();
-                continue;
-            }
-            match super::received(&String::from_utf8_lossy(&msg)) {
-                Some(link) => {
-                    log::info!("link received from another launch: {link:?}");
-                    push(link);
-                    wake();
-                }
-                None => log::warn!("jam link pipe: ignored an invalid message"),
             }
         }
     }
@@ -532,6 +580,23 @@ mod tests {
         for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ"] {
             assert_eq!(received(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn files_message_round_trip() {
+        // Spaces and Bengali in names survive the hand-over.
+        let files = vec![
+            std::path::PathBuf::from(r"C:\Users\Shihab\Music\আমার গান (slowed reverb).mp3"),
+            std::path::PathBuf::from("/home/shihab/Music/Alan Walker - Faded.flac"),
+        ];
+        assert_eq!(parse_files_message(&files_message(&files)), Some(files));
+        for other in ["", "files:", "files:[]", "files:not json", SHOW_MSG] {
+            assert_eq!(parse_files_message(other), None, "{other}");
+        }
+        // And a files message queues for the UI, waking it.
+        assert!(handle(&files_message(&[std::path::PathBuf::from("/music/a.mp3")])));
+        assert_eq!(take_files(), [vec![std::path::PathBuf::from("/music/a.mp3")]]);
+        assert!(!handle(HERE_MSG));
     }
 
     #[test]

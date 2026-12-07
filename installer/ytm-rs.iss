@@ -8,7 +8,7 @@
 #define AppName "ytm-rs"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.4.2"
+  #define AppVersion "0.4.3"
 #endif
 #define AppExe "ytm-rs.exe"
 #ifdef Arm64
@@ -72,6 +72,41 @@ Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: ""; 
 Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\ytm-rs\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
 Root: HKA; Subkey: "Software\Classes\ytm-rs\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+; Audio files: appear in Open with and Default apps, without taking the default
+; over. HKA as above, so per-user and all-users installs both register.
+Root: HKA; Subkey: "Software\Classes\ytm-rs.audio"; ValueType: string; ValueName: ""; ValueData: "Audio file"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\ytm-rs.audio"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "YT Music"
+Root: HKA; Subkey: "Software\Classes\ytm-rs.audio\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\ytm-rs.audio\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "YT Music"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".ogg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".oga"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".opus"; ValueData: ""
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "YT Music"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "YouTube Music and your local music library"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".oga"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\ytm-rs\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "ytm-rs.audio"
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "ytm-rs"; ValueData: "Software\ytm-rs\Capabilities"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.oga\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "ytm-rs.audio"; ValueData: ""; Flags: uninsdeletevalue
 ; Settings › General › Open when you sign in writes this value; it goes with the app.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ytm-rs"; Flags: uninsdeletevalue dontcreatekey
 
