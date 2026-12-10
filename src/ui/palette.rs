@@ -452,10 +452,11 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
 
 /// Does what it says, the way its button or key does.
 fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
-    // Full screen covers the pages: out of it first, as Esc would.
+    // Now playing's full screen covers the pages: out of it first, as Esc would.
+    // A page in full screen (F11) stays in it.
     let to_page = matches!(cmd, Command::Go(_) | Command::Setting(..) | Command::Open(_) | Command::Search(_))
         || (cmd == Command::Act(Act::Jam) && !app.jam.active());
-    if to_page && app.fullscreen {
+    if to_page && app.fullscreen && app.np_open {
         app.set_fullscreen(ctx, false);
     }
     match cmd {
@@ -491,7 +492,10 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             Act::Mini => app.actions.push(Action::Mini(!app.mini.target())),
             Act::FullScreen => {
                 app.np_open = true;
-                app.toggle_fullscreen(ctx);
+                // Already full screen (F11 on a page): now playing just takes it over.
+                if !app.fullscreen {
+                    app.toggle_fullscreen(ctx);
+                }
             }
             Act::Jam if app.jam.active() => jam::leave(app),
             Act::Jam => {

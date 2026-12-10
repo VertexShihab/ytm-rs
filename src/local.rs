@@ -135,7 +135,7 @@ pub fn folders() -> Vec<PathBuf> {
 /// Every song, most recently added first (the Songs list's own order).
 pub fn songs() -> Vec<Song> {
     let mut songs = STATE.read().unwrap().as_ref().map(|st| st.index.songs.clone()).unwrap_or_default();
-    songs.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())));
+    songs.sort_by_cached_key(|s| (std::cmp::Reverse(s.added), s.title.to_lowercase()));
     songs
 }
 

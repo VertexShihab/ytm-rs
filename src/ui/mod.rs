@@ -1583,9 +1583,10 @@ impl App {
         self.page_loaded();
     }
 
-    /// In full screen, back leaves it, as Esc does.
+    /// In now playing's full screen, back leaves it, as Esc does. A page in full
+    /// screen (F11) goes back a page, as in a browser.
     fn nav_back(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
+        if self.fullscreen && self.np_open {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
@@ -2168,11 +2169,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
-        // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
-        // emptied under it) leaves full screen too, or the window would stay full screen
-        // with nothing in it (#239).
-        if self.fullscreen && !(self.np_open && self.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
-            self.set_fullscreen(&ctx, false);
+        // Full screen is the window's (F11 anywhere, F in now playing): closing now
+        // playing leaves the page up in full screen, chrome and all, not a blank
+        // window (#239). A video's own full screen ends with it, though.
+        if self.video_full && !(self.np_open && self.current().is_some()) {
+            self.video_full = false;
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);
@@ -2195,7 +2196,8 @@ impl eframe::App for App {
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
-        let light = self.light_pages(&ctx) && !self.fullscreen;
+        // Now playing is dark in full screen; a page in full screen keeps its mode.
+        let light = self.light_pages(&ctx) && !(self.fullscreen && self.np_open);
         let bar_light = light && np < 0.5;
         theme::set_mode(&ctx, light);
         // The mini player, or nothing but the background while the window changes size.
@@ -2295,7 +2297,9 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
+        // The player bar stays on a page in full screen; now playing's full screen
+        // has its own controls instead.
+        if !(self.fullscreen && self.np_open) {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -2341,10 +2345,11 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         self.queue_float = None;
-        if self.fullscreen || covered {
+        if (self.fullscreen && self.np_open) || covered {
             shell::sidebar_resize_settle(self, &ctx);
         }
-        if !self.fullscreen && !covered {
+        // Sidebar and page stay up in full screen; only now playing's covers them.
+        if !(self.fullscreen && self.np_open) && !covered {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
@@ -2482,7 +2487,7 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        let under_bar = if self.fullscreen && self.np_open { 0.0 } else { self.bar_height() };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         if np > 0.001 {
             theme::set_mode(&ctx, false);

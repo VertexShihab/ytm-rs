@@ -681,7 +681,13 @@ impl App {
                 ctrl(egui::Key::ArrowLeft),
                 k(egui::Key::L),
                 k(egui::Key::Q),
-                k(egui::Key::F) || k(egui::Key::F11),
+                k(egui::Key::F),
+                // F11 is the window's full screen, everywhere and even while typing,
+                // as in a browser; only shortcut capture (above) takes it first.
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key: egui::Key::F11, pressed: true, repeat: false, modifiers, .. }
+                        if !modifiers.ctrl && !modifiers.alt && !modifiers.command)
+                }),
                 i.key_pressed(egui::Key::Escape),
                 ctrl(egui::Key::ArrowUp),
                 ctrl(egui::Key::ArrowDown),
@@ -698,7 +704,7 @@ impl App {
                 !editing && i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        let (space, back, fwd, next, prev, lyr, queue, full, f11, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
@@ -729,9 +735,12 @@ impl App {
             self.actions.push(Action::Mini(!self.mini.target()));
         }
         // The mini player has no pages or now playing to go to, nor does a window on
-        // its way back until it's there.
-        let (back, fwd, lyr, queue, full, esc, refresh) =
-            if self.mini.busy() { (false, false, false, false, false, false, false) } else { (back, fwd, lyr, queue, full, esc, refresh) };
+        // its way back until it's there. F11 leaves the strip as it is, too.
+        let (back, fwd, lyr, queue, full, f11, esc, refresh) = if self.mini.busy() {
+            (false, false, false, false, false, false, false, false)
+        } else {
+            (back, fwd, lyr, queue, full, f11, esc, refresh)
+        };
         if refresh {
             self.refresh();
         }
@@ -756,7 +765,13 @@ impl App {
         if queue {
             self.toggle_queue();
         }
-        if full && self.np_open {
+        if f11 && self.np_open {
+            // As F does there: a video's full screen, or the lyrics'.
+            self.toggle_fullscreen(ctx);
+        } else if f11 {
+            // The whole window, whatever page is up; again brings its old place back.
+            self.set_fullscreen(ctx, !self.fullscreen);
+        } else if full && self.np_open {
             self.toggle_fullscreen(ctx);
         }
         // A menu or dialog that's open takes this Esc for itself.
