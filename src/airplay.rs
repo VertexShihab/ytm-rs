@@ -71,12 +71,18 @@ static DAEMON: Mutex<Option<mdns_sd::ServiceDaemon>> = Mutex::new(None);
 pub fn set_allowed(on: bool) {
     ALLOWED.store(on, Ordering::Relaxed);
     if !on {
-        if let Some(d) = DAEMON.lock().unwrap().take() {
-            let _ = d.shutdown();
-        }
-        SPEAKERS.lock().unwrap().clear();
-        BROWSING.store(false, Ordering::Relaxed);
+        stop();
     }
+}
+
+/// Stops looking and forgets the speakers found, until `discover` again. The listener
+/// otherwise wakes for every mDNS packet on the network, all day.
+pub fn stop() {
+    if let Some(d) = DAEMON.lock().unwrap().take() {
+        let _ = d.shutdown();
+    }
+    SPEAKERS.lock().unwrap().clear();
+    BROWSING.store(false, Ordering::Relaxed);
 }
 
 /// Starts looking for speakers, once: they come and go in `speakers()` from then on.
@@ -95,7 +101,21 @@ pub fn discover() {
                 return;
             }
         };
-        *DAEMON.lock().unwrap() = Some(daemon.clone());
+        {
+            let mut slot = DAEMON.lock().unwrap();
+            // Stopped (or turned off) while it started: `stop` had no daemon to stop, and
+            // the next `discover` starts afresh.
+            if !ALLOWED.load(Ordering::Relaxed) || !BROWSING.load(Ordering::Relaxed) {
+                let _ = daemon.shutdown();
+                return;
+            }
+            // Stopped and started again meanwhile: the later one already looks.
+            if slot.is_some() {
+                let _ = daemon.shutdown();
+                return;
+            }
+            *slot = Some(daemon.clone());
+        }
         let events = match daemon.browse(SERVICE) {
             Ok(r) => r,
             Err(e) => {
@@ -121,8 +141,8 @@ pub fn discover() {
                             auth_setup: txt("et").is_some_and(|et| et.split(',').any(|v| v.trim() == "4")),
                         });
                     let mut all = SPEAKERS.lock().unwrap();
-                    // Turned off meanwhile: the speakers were just forgotten.
-                    if !ALLOWED.load(Ordering::Relaxed) {
+                    // Turned off or stopped meanwhile: the speakers were just forgotten.
+                    if !ALLOWED.load(Ordering::Relaxed) || !BROWSING.load(Ordering::Relaxed) {
                         break;
                     }
                     match found {
@@ -414,7 +434,7 @@ impl Rtsp {
         self.cseq += 1;
         // Apple TVs answer a sender that doesn't call itself "AirPlay/…" (or "iTunes/…") with 403.
         let mut req = format!(
-            "{method} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: AirPlay/665.13.1 (ytm-rs/{})\r\nClient-Instance: {}\r\nDACP-ID: {}\r\nActive-Remote: {}\r\n",
+            "{method} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: AirPlay/665.13.1 (Aeri/{})\r\nClient-Instance: {}\r\nDACP-ID: {}\r\nActive-Remote: {}\r\n",
             uri.unwrap_or(&self.url),
             self.cseq,
             env!("CARGO_PKG_VERSION"),

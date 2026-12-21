@@ -474,7 +474,7 @@ fn lyrics_set(text: &str, dur_ms: i32) -> Option<LyricsSet> {
     let timed = text.lines().any(|l| l.trim_start().starts_with('[') && l.contains(':'));
     let lines = if timed { crate::lyrics::parse_lrc(text, dur_ms) } else { crate::lyrics::parse_plain(text) };
     let lyrics = Lyrics::local(lines)?;
-    crate::lyrics::usable(&lyrics).then(|| LyricsSet { sources: vec![lyrics] })
+    crate::lyrics::usable(&lyrics).then(|| LyricsSet { sources: vec![lyrics], incomplete: false })
 }
 
 fn embedded_lyrics(path: &Path) -> Option<String> {

@@ -3,6 +3,7 @@
 status-upload-complete = اكتمل الرفع ({ $count }). قد يستغرق YouTube Music دقيقة لمعالجة المقاطع الصوتية.
 status-upload-failed = فشل الرفع: { $details }
 status-upload-partial = تم الرفع: { $count }. فشل: { $details }
+status-upload-duplicate = { $name } (موجود بالفعل في ملفاتك المرفوعة)
 status-waiting-transfer = بانتظار انتهاء النقل للإضافة إلى الموسيقى التي أعجبتك…
 status-liking-progress = جارٍ إضافة الإعجابات: { $done } من { $total }…
 status-unliking-progress = جارٍ إزالة الإعجابات: { $done } من { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = تم إنشاء قائمة التشغيل
 status-new-playlist-tracks = المقاطع المضافة إلى قائمة التشغيل الجديدة: { $count }
 status-playlist-added = تمت الإضافة إلى قائمة التشغيل
 status-playlist-updated = تم تحديث قائمة التشغيل
+status-picture-unreadable = تعذّرت قراءة تلك الصورة. جرّب JPEG أو PNG أو WebP.
 status-playlist-sorted = تم فرز قائمة التشغيل
 status-playlist-sort-failed = تعذّر فرز قائمة التشغيل
 status-playlist-move-failed = لم يقبل YouTube Music هذا النقل
@@ -49,6 +51,7 @@ status-episodes = { $count ->
     [many] { $count } حلقة
    *[other] { $count } حلقة
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [zero] { $shown } استماع
     [one] استماع واحد
@@ -71,3 +74,13 @@ discord-view-album = عرض الألبوم
 status-kept-downloaded = يبقى منزَّلاً: الأغاني التي تُضاف إلى قائمة التشغيل هذه تُنزَّل أيضاً
 status-not-kept-downloaded = لم يعد يبقى منزَّلاً. الأغاني المنزَّلة من قبل تبقى
 status-resumed-at = المتابعة من حيث توقفت، عند { $time }
+status-downloads-moved = أصبحت الموسيقى الآن في مجلد Aeri
+status-downloads-moved-but = { $count ->
+    [zero] لم يتبقَّ أي ملف في المجلد القديم
+    [one] تعذّر نقل ملف واحد، وما زال في المجلد القديم
+    [two] تعذّر نقل ملفين، وما زالا في المجلد القديم
+    [few] تعذّر نقل { $count } ملفات، وما زالت في المجلد القديم
+    [many] تعذّر نقل { $count } ملفًا، وما زالت في المجلد القديم
+   *[other] تعذّر نقل { $count } ملف، وما زالت في المجلد القديم
+}
+status-downloads-not-moved = تعذّر نقل الموسيقى. ما زالت في المجلد القديم.

@@ -60,6 +60,11 @@ pub struct Session {
     /// not an anonymous visitor's.
     #[serde(default)]
     pub visitor_data: Option<String>,
+    /// The Google account's own ID (from `datasyncId`), the same across sign-ins: what
+    /// the local listening history tells accounts apart by. Sessions saved before it
+    /// was kept get it on their next check.
+    #[serde(default)]
+    pub user: Option<String>,
     /// Cookies Google replaced while answering a request made from here (the Premium
     /// check, the web player), for the API to take into the session.
     #[serde(skip)]
@@ -98,7 +103,7 @@ const LEGACY: &str = "rustypipe_cache.json";
 
 impl Session {
     pub fn new(cookie: String, session_index: u32, page_id: Option<String>) -> Self {
-        Self { cookie, session_index, page_id, cache_id: uuid::Uuid::new_v4().to_string(), visitor_data: None, replaced: Default::default(), login: new_login() }
+        Self { cookie, session_index, page_id, cache_id: uuid::Uuid::new_v4().to_string(), visitor_data: None, user: None, replaced: Default::default(), login: new_login() }
     }
 
     pub fn cache_id(&self) -> &str {
@@ -113,6 +118,15 @@ impl Session {
         } else {
             false
         }
+    }
+
+    /// Which account and channel the local listening history files plays under: a short
+    /// hash, never the IDs themselves. `None` until the account's ID is known.
+    pub fn history_key(&self) -> Option<String> {
+        use sha2::Digest;
+        let user = self.user.as_deref()?;
+        let hash = sha2::Sha256::digest(format!("{user}|{}", self.page_id.as_deref().unwrap_or("")));
+        Some(hash[..8].iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// The brand channel this session acts as; `None` for the Google account's own.
@@ -186,6 +200,11 @@ impl Session {
 
     fn get(&self, name: &str) -> Option<&str> {
         self.cookie.split(';').find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
+    }
+
+    /// Whether the cookie header carries a first-party SAPISID cookie needed by music.youtube.com.
+    pub fn has_auth_cookie(&self) -> bool {
+        ["SAPISID", "__Secure-1PAPISID"].iter().any(|name| self.get(name).is_some_and(|v| !v.trim().is_empty()))
     }
 
     /// `SAPISIDHASH` authorization, as the web clients send it.
@@ -444,7 +463,8 @@ impl Session {
             pairs.push((sp, sig));
         }
         url.query_pairs_mut().clear().extend_pairs(pairs);
-        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f) }))
+        let (itag, bitrate) = (f["itag"].as_u64().unwrap_or(0) as u32, crate::innertube::bitrate(f));
+        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f), itag, bitrate }))
     }
 }
 
@@ -518,6 +538,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_session_needs_a_sapisid_with_a_value() {
+        let has = |cookie: &str| Session::new(cookie.into(), 0, None).has_auth_cookie();
+        assert!(has("SID=x; SAPISID=abc"));
+        assert!(has("__Secure-1PAPISID=abc"));
+        assert!(!has("SID=x; SAPISID="));
+        assert!(!has("SAPISID= ; __Secure-1PAPISID="));
+        assert!(!has("__Secure-3PAPISID=abc"));
+    }
 
     #[test]
     fn an_rss_episode_is_its_feeds_file() {

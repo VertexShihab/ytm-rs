@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::locale::Locale;
+use crate::proxy::BotCheck;
 use crate::webmusic::{self, Session};
 
 const ORIGIN: &str = "https://music.youtube.com";
@@ -68,7 +69,30 @@ struct Unavailable;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::tr!("backend-proxy-region"))
+        // The proxy only when there is one: without, it's this connection's own country.
+        f.write_str(if crate::proxy::active().resolve().is_some() { crate::tr!("backend-proxy-region") } else { crate::tr!("backend-region") })
+    }
+}
+
+/// A request's error, as [`BotCheck`] when Google stopped it with its bot check. reqwest's
+/// own message would carry the check's link, whose token shouldn't reach the log.
+fn sent(e: reqwest::Error) -> anyhow::Error {
+    if crate::proxy::hit_bot_check(&e) { anyhow::Error::new(BotCheck) } else { e.into() }
+}
+
+/// Why music.youtube.com sent a short page without its region (`html`, from a `consent`
+/// host or not). The "not available in your area" stub is one, but so are Google's bot
+/// check and an empty answer, which say nothing about the region (#1100).
+fn short_page(html: &str, consent: bool) -> anyhow::Error {
+    let lower = html.to_ascii_lowercase();
+    if ["google.com/sorry", "unusual traffic", "recaptcha"].iter().any(|m| lower.contains(m)) {
+        anyhow::Error::new(BotCheck)
+    } else if consent {
+        anyhow::anyhow!("music.youtube.com asked to accept its cookies first")
+    } else if html.trim().is_empty() {
+        anyhow::anyhow!("music.youtube.com sent an empty page")
+    } else {
+        anyhow::Error::new(Unavailable)
     }
 }
 
@@ -125,18 +149,42 @@ impl Api {
         let mut slot = self.account.write().unwrap();
         let saved = self.file.parent().is_some_and(|dir| s.save(dir));
         *slot = Some(Arc::new(s));
+        self.reset_session_state();
         self.epoch.fetch_add(1, Relaxed);
         saved
     }
 
     /// Sign out: forget the session, saved copy included, under its lock.
     pub fn sign_out(&self) {
-        let mut slot = self.account.write().unwrap();
+        self.forget(self.account.write().unwrap());
+    }
+
+    /// Sign out only while `login` is still the signed-in account, checked under the
+    /// session's lock: a check that found it signed out mustn't sign out a new sign-in.
+    pub fn sign_out_of(&self, login: &Session) -> bool {
+        let slot = self.account.write().unwrap();
+        let same = slot.as_ref().is_some_and(|a| a.same_login(login));
+        if same {
+            self.forget(slot);
+        }
+        same
+    }
+
+    fn forget(&self, mut slot: std::sync::RwLockWriteGuard<'_, Option<Arc<Session>>>) {
         if let Some(dir) = self.file.parent() {
             Session::remove(dir);
         }
         *slot = None;
+        self.reset_session_state();
         self.epoch.fetch_add(1, Relaxed);
+    }
+
+    /// Clear transient auth/throttle flags that belonged to the previous session.
+    fn reset_session_state(&self) {
+        self.signed_out.store(false, Relaxed);
+        self.rotated_at.store(0, Relaxed);
+        self.refusals.store(0, Relaxed);
+        self.paused_until.store(0, Relaxed);
     }
 
     /// Whether a signed-in request came back signed out since the last call: Google
@@ -157,8 +205,8 @@ impl Api {
         }
         self.take_in_replaced();
         let account = self.account().unwrap_or(account);
-        let set = account.rotate(&crate::proxy::http()).await?;
         self.rotated_at.store(now, Relaxed);
+        let set = account.rotate(&crate::proxy::http()).await?;
         self.keep(&account, set.iter().map(String::as_str));
         Ok(())
     }
@@ -173,15 +221,17 @@ impl Api {
         }
     }
 
-    /// Fill in the signed-in browser's visitor ID for a session from before it was kept.
+    /// Fill in the signed-in browser's visitor ID and the account's ID for a session from
+    /// before they were kept.
     pub async fn ensure_visitor(&self) {
-        let Some(account) = self.account().filter(|a| a.visitor_data.is_none()) else { return };
+        let Some(account) = self.account().filter(|a| a.visitor_data.is_none() || a.user.is_none()) else { return };
         match self.session_from_cookie(&account.cookie).await {
             Ok(fresh) => {
                 let mut slot = self.account.write().unwrap();
                 if let Some(cur) = slot.as_ref().filter(|s| s.same_login(&account)) {
                     let mut next = (**cur).clone();
-                    next.visitor_data = fresh.visitor_data;
+                    next.visitor_data = next.visitor_data.take().or(fresh.visitor_data);
+                    next.user = next.user.take().or(fresh.user);
                     if let Some(dir) = self.file.parent() {
                         next.save(dir);
                     }
@@ -267,6 +317,11 @@ impl Api {
                     Err(e) => {
                         log::warn!("couldn't read music.youtube.com: {e:#}");
                         self.failed_at.store(now, Relaxed);
+                        // Google's bot check says nothing of the region: an earlier verdict
+                        // would show in its place.
+                        if e.is::<BotCheck>() {
+                            self.unavailable.store(false, Relaxed);
+                        }
                     }
                 }
                 break;
@@ -283,8 +338,10 @@ impl Api {
             .header("Cookie", CONSENT)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
+            .await
+            .map_err(sent)?
             .error_for_status()?;
+        let consent = resp.url().host_str().is_some_and(|h| h.starts_with("consent."));
         // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
         let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
             let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
@@ -293,7 +350,7 @@ impl Api {
         let html = resp.text().await?;
         // The full page carries its region; the "not available" one is a short stub.
         if !html.contains("\"INNERTUBE_CONTEXT_GL\"") && html.len() < 100_000 {
-            anyhow::bail!(Unavailable);
+            return Err(short_page(&html, consent));
         }
         let visitor_data = cookie
             .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
@@ -317,11 +374,26 @@ impl Api {
     /// there is one; otherwise anonymously as the visitor.
     pub async fn call(&self, endpoint: &str, body: Value, auth: bool) -> anyhow::Result<Value> {
         let account = if auth { self.account() } else { None };
-        match self.call_once(endpoint, &body, account.as_deref(), false).await {
+        self.call_with(endpoint, body, account.as_deref()).await
+    }
+
+    /// Like `call`, as `account` (`None`: anonymously) whoever is signed in by now.
+    pub async fn call_with(&self, endpoint: &str, body: Value, account: Option<&Session>) -> anyhow::Result<Value> {
+        match self.call_once(endpoint, &body, account, false).await {
             Err(e) if account.is_none() && is_retryable(&e) => self.retry_anonymous(endpoint, &body, e).await,
-            Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account.as_deref(), e).await,
+            Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account, e).await,
             r => r,
         }
+    }
+
+    /// The signed-in account (`None`: signed out), only while requests still go as at
+    /// `epoch`. Read with the epoch under the session's lock, which every sign-in,
+    /// sign-out and channel switch holds to change it: requests sent as what this gives
+    /// can't go as an account or channel picked after the check.
+    pub fn account_at(&self, epoch: u64) -> anyhow::Result<Option<Arc<Session>>> {
+        let slot = self.account.read().unwrap();
+        anyhow::ensure!(self.epoch() == epoch, "signed in as someone else");
+        Ok(slot.clone())
     }
 
     /// Like `call`, in English whatever Settings › Song info says (its country stays).
@@ -460,7 +532,7 @@ impl Api {
             Some(a) => a.sign(req, ORIGIN)?,
             None => req.header("Cookie", CONSENT),
         };
-        let resp = req.json(&payload).send().await?;
+        let resp = req.json(&payload).send().await.map_err(sent)?;
         if let Some(a) = account {
             self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
         }
@@ -479,7 +551,10 @@ impl Api {
             anyhow::bail!(e);
         }
         let v: Value = serde_json::from_str(&text)?;
-        if account.is_some() && logged_out(&v) {
+        if let Some(a) = account
+            && logged_out(&v)
+            && self.account().is_some_and(|cur| cur.same_login(a))
+        {
             log::warn!("{endpoint}: signed-in request answered as signed out");
             self.signed_out.store(true, Relaxed);
         }
@@ -506,7 +581,7 @@ impl Api {
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", VERSION)
             .timeout(Duration::from_secs(15));
-        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await?;
+        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await.map_err(sent)?;
         self.keep(&account, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
         let status = resp.status();
         let text = resp.text().await?;
@@ -543,21 +618,27 @@ impl Api {
             .timeout(Duration::from_secs(15))
             .send()
             .await?;
+        let set_cookies: Vec<String> = resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok().map(str::to_owned)).collect();
         // Checking the current session: keep what Google replaced while answering.
         if let Some(a) = self.account().filter(|a| a.cookie == cookie) {
-            self.keep(&a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+            self.keep(&a, set_cookies.iter().map(String::as_str));
         }
         let html = resp.error_for_status()?.text().await?;
         anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
         // `datasyncId` is "<page>||<user>" for a brand channel and "<user>||" for the
         // account's own channel; requests for a brand channel name it in X-Goog-PageId.
-        let page_id = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| {
-            let (page, user) = d.split_once("||")?;
-            (!user.is_empty()).then(|| page.to_owned())
-        });
+        let datasync = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| d.split_once("||"));
+        let page_id = datasync.and_then(|(page, user)| (!user.is_empty()).then(|| page.to_owned()));
+        let user = datasync.map(|(page, user)| if user.is_empty() { page } else { user }).filter(|u| !u.is_empty()).map(str::to_owned);
         let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
         let mut session = Session::new(cookie.to_owned(), session_index, page_id);
+        // Keep any cookies Google rotated in this response on a brand-new sign-in too.
+        if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
+            session = updated;
+        }
+        anyhow::ensure!(session.has_auth_cookie(), crate::tr!("backend-cookie-no-sapisid"));
         session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
+        session.user = user;
         Ok(session)
     }
 }
@@ -614,26 +695,34 @@ fn is_retryable(e: &anyhow::Error) -> bool {
 }
 
 /// Whether music.youtube.com answers at all through `http`, whatever it says: what
-/// `Req::Reachable` asks. Quick, so a check while offline doesn't hang about.
+/// `Req::Reachable` asks. Offline, the connect fails at once; a slow line gets as long
+/// as any request has to reach it, or the page would never come back by itself (#777).
 pub async fn reachable(http: &reqwest::Client) -> bool {
-    http.head(ORIGIN).timeout(Duration::from_secs(5)).send().await.is_ok()
+    http.head(ORIGIN).timeout(crate::proxy::CONNECT + Duration::from_secs(5)).send().await.is_ok()
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your
 /// area" stub is a couple of KB, so a few KB of the page tell.
 pub async fn offered_through(http: &reqwest::Client) -> bool {
-    let Ok(mut resp) = http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await else {
-        return false;
+    offered(http).await.unwrap_or(false)
+}
+
+/// [`offered_through`], failing with [`BotCheck`] when Google's bot check stopped it: that
+/// isn't the region's answer.
+pub async fn offered(http: &reqwest::Client) -> anyhow::Result<bool> {
+    let mut resp = match http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await {
+        Ok(resp) => resp,
+        Err(e) if crate::proxy::hit_bot_check(&e) => anyhow::bail!(BotCheck),
+        Err(_) => return Ok(false),
     };
     let mut head = Vec::new();
     while head.len() < 16 * 1024 {
         match resp.chunk().await {
             Ok(Some(b)) => head.extend_from_slice(&b),
-            Ok(None) => return false,
-            Err(_) => return false,
+            Ok(None) | Err(_) => return Ok(false),
         }
     }
-    resp.status().is_success()
+    Ok(resp.status().is_success())
 }
 
 /// The text between `start` and the next `end`.
@@ -678,7 +767,7 @@ fn local_tz() -> (String, i32) {
 }
 
 #[cfg(windows)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     #[repr(C)]
     struct SystemTime([u16; 8]);
     #[repr(C)]
@@ -707,7 +796,7 @@ fn utc_offset_minutes() -> i32 {
 }
 
 #[cfg(unix)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     // SAFETY: localtime_r fills the out-parameter from a valid time_t.
     unsafe {
         let now = libc::time(std::ptr::null_mut());
@@ -719,6 +808,22 @@ fn utc_offset_minutes() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a short page that is none of the others counts as the region's "not available"
+    /// stub: not Google's bot check, a consent page or an empty answer (#1100).
+    #[test]
+    fn short_pages_are_told_apart() {
+        let kind = |html: &str, consent: bool| {
+            let e = short_page(html, consent);
+            (e.is::<BotCheck>(), e.is::<Unavailable>())
+        };
+        assert_eq!(kind("<html><body>YouTube Music isn't available in your country</body></html>", false), (false, true));
+        assert_eq!(kind(r#"<form action="https://www.google.com/sorry/index" method="get">"#, false), (true, false));
+        assert_eq!(kind("Our systems have detected Unusual Traffic from your computer network.", false), (true, false));
+        assert_eq!(kind(r#"<div class="g-recaptcha"></div>"#, false), (true, false));
+        assert_eq!(kind("<html><body>Before you continue to YouTube</body></html>", true), (false, false));
+        assert_eq!(kind(" \n", false), (false, false));
+    }
 
     #[test]
     fn session_refusals() {
@@ -752,6 +857,19 @@ mod tests {
     }
 
     #[test]
+    fn an_account_taken_at_an_old_epoch_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-account-at-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        let epoch = api.epoch();
+        assert!(api.account_at(epoch).unwrap().is_none(), "signed out, nothing to go as");
+        api.sign_out();
+        assert!(api.account_at(epoch).is_err(), "a sign-in or channel switch since refuses it");
+        assert!(api.account_at(api.epoch()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn stray_refusals_dont_pause_everything() {
         let api = Api::new(&std::env::temp_dir().join("ytm-rs-pause-test"));
         for _ in 0..5 {
@@ -778,5 +896,29 @@ mod tests {
         assert_eq!(between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""), Some("1.20261006.10.00"));
         assert_eq!(between(html, "\"VISITOR_DATA\":\"", "\""), Some("Cgt4eXo%3D"));
         assert_eq!(between(html, "\"MISSING\":\"", "\""), None);
+    }
+
+    #[test]
+    fn sign_in_and_out_reset_session_state() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-reset-session-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let api = Api::new(&dir);
+        api.signed_out.store(true, Relaxed);
+        api.rotated_at.store(123_456, Relaxed);
+        api.refusals.store(7, Relaxed);
+        api.paused_until.store(u64::MAX, Relaxed);
+        api.sign_out();
+        assert!(!api.take_signed_out());
+        assert_eq!(api.rotated_at.load(Relaxed), 0);
+        assert_eq!(api.refusals.load(Relaxed), 0);
+        assert!(!api.limited());
+
+        api.signed_out.store(true, Relaxed);
+        api.rotated_at.store(999_999, Relaxed);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        assert!(!api.take_signed_out());
+        assert_eq!(api.rotated_at.load(Relaxed), 0);
+        api.sign_out();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

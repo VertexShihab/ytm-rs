@@ -3,6 +3,7 @@
 status-upload-complete = Завантажено: { $count }. Обробка в YouTube Music може тривати хвилину.
 status-upload-failed = Не вдалося завантажити: { $details }
 status-upload-partial = Завантажено: { $count }. Помилки: { $details }
+status-upload-duplicate = { $name } (уже є у ваших завантаженнях)
 status-waiting-transfer = Очікування завершення перенесення вподобаних треків…
 status-liking-progress = Додавання вподобайок: { $done } з { $total }…
 status-unliking-progress = Зняття вподобайок: { $done } з { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = Список створено
 status-new-playlist-tracks = Додано до нового списку: { $count }
 status-playlist-added = Додано до списку
 status-playlist-updated = Список оновлено
+status-picture-unreadable = Не вдалося прочитати це зображення. Спробуйте JPEG, PNG або WebP.
 status-playlist-sorted = Список відсортовано
 status-playlist-sort-failed = Не вдалося відсортувати список
 status-playlist-move-failed = YouTube Music не прийняв переміщення
@@ -45,6 +47,7 @@ status-episodes = { $count ->
     [many] { $count } випусків
    *[other] { $count } випуску
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } відтворення
     [few] { $shown } відтворення
@@ -63,3 +66,11 @@ discord-view-album = До альбому
 status-kept-downloaded = Залишати завантаженим: треки, додані до цього списку, теж завантажуються
 status-not-kept-downloaded = Більше не залишається завантаженим. Уже завантажені треки лишаються
 status-resumed-at = Продовжуємо з місця, де ви зупинились, з { $time }
+status-downloads-moved = Музика тепер у папці Aeri
+status-downloads-moved-but = { $count ->
+    [one] Не вдалося перемістити { $count } файл: він залишився в старій папці
+    [few] Не вдалося перемістити { $count } файли: вони залишилися в старій папці
+    [many] Не вдалося перемістити { $count } файлів: вони залишилися в старій папці
+   *[other] Не вдалося перемістити { $count } файлу: вони залишилися в старій папці
+}
+status-downloads-not-moved = Не вдалося перемістити музику. Вона залишилася в старій папці.

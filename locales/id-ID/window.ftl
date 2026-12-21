@@ -2,7 +2,6 @@
 
 window-update-ready = Pembaruan siap
 
-
 ui-off = Mati
 ui-none = Tidak ada
 ui-normal = Normal
@@ -17,16 +16,16 @@ ui-theme = Tema
 ui-from-file = Dari file
 ui-automatic = Otomatis
 window-system-titlebar = Bawaan sistem
-window-app-titlebar = Bawaan ytm-rs
+window-app-titlebar = Bawaan Aeri
 window-minimize = Minimalkan
 window-maximize = Maksimalkan
 window-restore = Pulihkan
-window-tray-hide = Sembunyikan YT Music
-window-tray-show = Tampilkan YT Music
+window-tray-hide = Sembunyikan Aeri
+window-tray-show = Tampilkan Aeri
 window-quit = Keluar
 window-update-available = Pembaruan tersedia
-window-release-available = ytm-rs { $version } telah dirilis
-window-update-to = Mulai ulang untuk memperbarui ke ytm-rs { $version }
+window-release-available = Aeri { $version } telah dirilis
+window-update-to = Mulai ulang untuk memperbarui ke Aeri { $version }
 window-release-notes-github = Catatan rilis lengkap di GitHub
 window-current-version = Versi yang sedang Anda gunakan.
 window-loading-notes = Memuat catatan rilis…
@@ -44,6 +43,7 @@ window-installed-when-closed = Versi { $version } sudah siap. Akan dipasang saat
 window-notes-status = Anda menggunakan versi { $version }. { $step }
 window-package-instructions = Unduh paket baru, lalu pasang menggunakan sudo pacman -U.
 window-package-download = Unduh file .deb baru, lalu buka untuk memasangnya menggantikan versi ini.
+window-package-rpm = Unduh .rpm baru dan instal di atas yang ini, dengan sudo dnf install di Fedora atau sudo zypper install --oldpackage --allow-unsigned-rpm di openSUSE.
 window-package-appimage = Unduh AppImage baru dan gunakan untuk menggantikan versi ini.
 window-package-flatpak = Aplikasi ini diperbarui melalui Flatpak: jalankan flatpak update, atau periksa toko aplikasi Anda.
 window-keyboard-volume-up = Volume naik
@@ -51,6 +51,7 @@ window-keyboard-volume-down = Volume turun
 widget-pin-playlist = Sematkan playlist
 widget-unpin-playlist = Lepas sematan playlist
 widget-show-in-folder = Tampilkan di folder
+widget-delete-download = Hapus dari folder unduhan
 palette-pages = Halaman
 palette-actions = Aksi
 palette-title = Command palette

@@ -3,6 +3,7 @@
 status-upload-complete = Importation terminée ({ $count }). YouTube Music peut prendre une minute pour traiter les titres.
 status-upload-failed = Échec de l’importation : { $details }
 status-upload-partial = Importés : { $count }. Échecs : { $details }
+status-upload-duplicate = { $name } (déjà dans vos importations)
 status-waiting-transfer = En attente de la fin du transfert des titres aimés…
 status-liking-progress = Ajout de « J’aime » : { $done } sur { $total }…
 status-unliking-progress = Retrait des « J’aime » : { $done } sur { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = Playlist créée
 status-new-playlist-tracks = Titres ajoutés à la nouvelle playlist : { $count }
 status-playlist-added = Ajouté à la playlist
 status-playlist-updated = Playlist mise à jour
+status-picture-unreadable = Impossible de lire cette image. Essayez un JPEG, PNG ou WebP.
 status-playlist-sorted = Playlist triée
 status-playlist-sort-failed = Impossible de trier la playlist
 status-playlist-move-failed = YouTube Music n’a pas enregistré le déplacement
@@ -41,6 +43,7 @@ status-episodes = { $count ->
     [one] { $count } épisode
    *[other] { $count } épisodes
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } lecture
    *[other] { $shown } lectures
@@ -55,3 +58,9 @@ discord-view-album = Aller à l’album
 status-kept-downloaded = Conservée téléchargée : les titres ajoutés à cette playlist sont aussi téléchargés
 status-not-kept-downloaded = N’est plus conservée téléchargée. Les titres déjà téléchargés restent
 status-resumed-at = Reprise là où vous vous étiez arrêté, à { $time }
+status-downloads-moved = Votre musique est maintenant dans le dossier Aeri
+status-downloads-moved-but = { $count ->
+    [one] { $count } fichier n’a pas pu être déplacé et reste dans l’ancien dossier
+   *[other] { $count } fichiers n’ont pas pu être déplacés et restent dans l’ancien dossier
+}
+status-downloads-not-moved = Votre musique n’a pas pu être déplacée. Elle est toujours dans l’ancien dossier.

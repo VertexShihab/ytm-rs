@@ -3,6 +3,7 @@
 status-upload-complete = Unggahan selesai ({ $count }). YouTube Music mungkin memerlukan waktu sekitar satu menit untuk memproses lagu.
 status-upload-failed = Gagal mengunggah: { $details }
 status-upload-partial = Berhasil diunggah: { $count }. Gagal: { $details }
+status-upload-duplicate = { $name } (sudah ada di unggahan Anda)
 status-waiting-transfer = Menunggu transfer selesai menambahkan ke Musik yang Disukai…
 status-liking-progress = Menambahkan suka: { $done } dari { $total }…
 status-unliking-progress = Menghapus suka: { $done } dari { $total }…
@@ -49,3 +50,6 @@ discord-view-album = Lihat album
 status-kept-downloaded = Tetap terunduh: lagu yang ditambahkan ke playlist ini juga akan diunduh
 status-not-kept-downloaded = Tidak lagi tetap terunduh. Lagu yang telah diunduh akan tetap tersimpan
 status-resumed-at = Melanjutkan dari sebelumnya, pada { $time }
+status-downloads-moved = Musikmu sekarang ada di folder Aeri
+status-downloads-moved-but = { $count } file tidak bisa dipindahkan dan masih ada di folder lama
+status-downloads-not-moved = Musikmu tidak bisa dipindahkan. Semuanya masih di folder lama.

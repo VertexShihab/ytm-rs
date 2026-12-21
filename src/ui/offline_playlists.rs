@@ -230,18 +230,25 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     if tracks.is_empty() {
         ui.label(crate::tr!("nav-empty"));
     }
+    let dur_w = widgets::list_dur_w(tracks.iter().copied());
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
         let available = is_available(track);
         let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
+        opts.dur_w = dur_w;
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
         }
-        if ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner.clicked() {
+        let resp = ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner;
+        if widgets::row_activated(ui, &resp, false) {
             picked = Some(i);
         }
     });
-    if play_all || picked.is_some() {
+    // The song playing, clicked in the list the queue plays from: it pauses or resumes.
+    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && app.resume_at.is_none() && !app.click_replays();
+    if toggles {
+        app.actions.push(Action::TogglePlay);
+    } else if play_all || picked.is_some() {
         let tracks = tracks.into_iter().cloned().collect();
         app.drop_pending_play();
         let ready = app.backend.check_offline_playlist(tracks, picked, allow_song, clean);
