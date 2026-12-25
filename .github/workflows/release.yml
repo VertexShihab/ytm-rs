@@ -4,7 +4,9 @@ name: Release
 # Windows (setup exe and portable zip, x64 and ARM64), Linux (install.sh tarball, .deb, .rpm, AppImage,
 # portable tarball, and an Arch .pkg.tar.zst when it builds) and macOS (disk image and portable zip, Apple silicon and Intel), then attaches them all to the GitHub release for that tag,
 # each under two names: aeri-..., and ytm-rs-..., the app's name before, which copies from
-# then update from. Only the AppImage, .rpm and Arch package may be missing.
+# then update from. Only the AppImage, .rpm and Arch package may be missing. No build
+# artifacts: prepare creates the draft release once, each platform job uploads its files
+# straight to it, and the last job checks the attached files and publishes.
 # Releases are written as drafts (with notes) and published here only once every
 # file is attached, so the app's updater, which reads the published releases, never
 # sees one without them. If no release exists yet, one is created as a draft to be
@@ -51,6 +53,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       nightly: ${{ steps.v.outputs.nightly }}
       skip: ${{ steps.v.outputs.skip }}
+      existed: ${{ steps.draft.outputs.existed }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,6 +64,31 @@ jobs:
           NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly == true }}
         # See the script for how the version is picked.
         run: bash .github/scripts/nightly-version.sh
+
+      # The draft every platform job uploads to, created here once so the parallel
+      # jobs never race to create it. A release that already exists (written as a
+      # draft with notes beforehand) is left as it is, and published at the end;
+      # one created here stays a draft to be given notes and published by hand.
+      # A nightly's is a prerelease draft, published at the end either way.
+      # A plain branch build (no tag, not a nightly) uploads nowhere.
+      - id: draft
+        if: steps.v.outputs.skip != 'true' && (github.ref_type == 'tag' || steps.v.outputs.nightly != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.v.outputs.version }}
+          NIGHTLY: ${{ steps.v.outputs.nightly }}
+        run: |
+          if [ -n "$NIGHTLY" ]; then tag="v$VERSION"; else tag="$GITHUB_REF_NAME"; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "existed=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$NIGHTLY" ]; then
+            gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "Aeri $VERSION" --notes ""
+            echo "existed=false" >> "$GITHUB_OUTPUT"
+          else
+            gh release create "$tag" --draft --title "Aeri ${tag#v}" --notes ""
+            echo "existed=false" >> "$GITHUB_OUTPUT"
+          fi
 
   # One job per architecture, side by side: each build takes most of the job.
   # ARM64 is cross-compiled on the x64 runner, whose Visual Studio has the ARM64 tools.
@@ -131,13 +159,23 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\aeri-portable-$env:VERSION${{ matrix.suffix }}.zip" -C $out ytm-rs.exe portable.txt README.md LICENSE
           if ($LASTEXITCODE) { exit 1 }
 
-      - uses: actions/upload-artifact@v5
-        with:
-          name: windows-${{ matrix.name }}
-          path: |
-            installer/Output/aeri-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
-            installer/Output/aeri-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
-          if-no-files-found: error
+      - name: Upload to the release
+        if: github.ref_type == 'tag' || needs.prepare.outputs.nightly != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHTLY: ${{ needs.prepare.outputs.nightly }}
+        run: |
+          cd installer/Output
+          files=()
+          for f in "aeri-setup-$VERSION${{ matrix.suffix }}.exe" "aeri-portable-$VERSION${{ matrix.suffix }}.zip"; do
+            test -s "$f"
+            cp "$f" "ytm-rs${f#aeri}"
+            files+=("$f" "ytm-rs${f#aeri}")
+          done
+          tag="$GITHUB_REF_NAME"; [ -n "$NIGHTLY" ] && tag="v$VERSION"
+          gh release upload "$tag" "${files[@]}" --clobber
 
   linux:
     needs: prepare
@@ -231,16 +269,34 @@ jobs:
             sh -c 'dnf install -yq /out/*.rpm && libs=$(ldd /usr/lib/ytm-rs/ytm-rs) && ! echo "$libs" | grep "not found"'
           cp rpm-out/aeri-*.x86_64.rpm out/
 
-      - uses: actions/upload-artifact@v5
-        with:
-          name: linux
-          path: |
-            out/aeri-${{ env.VERSION }}-linux-x86_64.tar.gz
-            out/aeri-portable-${{ env.VERSION }}-linux-x86_64.tar.gz
-            out/aeri_*_amd64.deb
-            out/aeri-*.x86_64.rpm
-            out/aeri-${{ env.VERSION }}-linux-x86_64.AppImage
-          if-no-files-found: error
+      - name: Upload to the release
+        if: github.ref_type == 'tag' || needs.prepare.outputs.nightly != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHTLY: ${{ needs.prepare.outputs.nightly }}
+        run: |
+          cd out
+          files=()
+          for f in "aeri-$VERSION-linux-x86_64.tar.gz" "aeri-portable-$VERSION-linux-x86_64.tar.gz" aeri_*_amd64.deb; do
+            test -s "$f"
+            cp "$f" "ytm-rs${f#aeri}"
+            files+=("$f" "ytm-rs${f#aeri}")
+          done
+          # The AppImage and .rpm may be missing (their builds may fail), but not empty.
+          for f in aeri-*.x86_64.rpm "aeri-$VERSION-linux-x86_64.AppImage"; do
+            if [ -s "$f" ]; then
+              cp "$f" "ytm-rs${f#aeri}"
+              files+=("$f" "ytm-rs${f#aeri}")
+            elif [ -e "$f" ]; then
+              echo "::error::empty: $f"; exit 1
+            else
+              echo "::warning::missing, going ahead without it: $f"
+            fi
+          done
+          tag="$GITHUB_REF_NAME"; [ -n "$NIGHTLY" ] && tag="v$VERSION"
+          gh release upload "$tag" "${files[@]}" --clobber
 
   # Built on archlinux:latest, which moves under it: if this fails, the release and the
   # nightly still go out, just without the Arch package.
@@ -271,12 +327,23 @@ jobs:
             -e YTM_LASTFM_API_KEY -e YTM_LASTFM_API_SECRET \
             archlinux:latest bash linux/arch.sh "$VERSION"
 
-      - uses: actions/upload-artifact@v5
-        with:
-          name: arch
-          path: out/aeri-*-x86_64.pkg.tar.zst
-          if-no-files-found: error
-          compression-level: 0
+      - name: Upload to the release
+        if: github.ref_type == 'tag' || needs.prepare.outputs.nightly != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHTLY: ${{ needs.prepare.outputs.nightly }}
+        run: |
+          cd out
+          files=()
+          for f in aeri-*-x86_64.pkg.tar.zst; do
+            test -s "$f"
+            cp "$f" "ytm-rs${f#aeri}"
+            files+=("$f" "ytm-rs${f#aeri}")
+          done
+          tag="$GITHUB_REF_NAME"; [ -n "$NIGHTLY" ] && tag="v$VERSION"
+          gh release upload "$tag" "${files[@]}" --clobber
 
   # One job per architecture, side by side, as on Windows. Both run on the Apple
   # silicon runner; the Intel build is cross-compiled there.
@@ -339,13 +406,23 @@ jobs:
           cp README.md LICENSE "out/$dir/"
           ditto -c -k --norsrc --keepParent "out/$dir" "out/$dir.zip"
 
-      - uses: actions/upload-artifact@v5
-        with:
-          name: macos-${{ matrix.arch }}
-          path: |
-            out/aeri-setup-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
-            out/aeri-portable-${{ env.VERSION }}-macos-${{ matrix.arch }}.zip
-          if-no-files-found: error
+      - name: Upload to the release
+        if: github.ref_type == 'tag' || needs.prepare.outputs.nightly != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHTLY: ${{ needs.prepare.outputs.nightly }}
+        run: |
+          cd out
+          files=()
+          for f in "aeri-setup-$VERSION-macos-${{ matrix.arch }}.dmg" "aeri-portable-$VERSION-macos-${{ matrix.arch }}.zip"; do
+            test -s "$f"
+            cp "$f" "ytm-rs${f#aeri}"
+            files+=("$f" "ytm-rs${f#aeri}")
+          done
+          tag="$GITHUB_REF_NAME"; [ -n "$NIGHTLY" ] && tag="v$VERSION"
+          gh release upload "$tag" "${files[@]}" --clobber
 
   # Waits for the Arch package, but goes ahead without it if it failed.
   attach:
@@ -360,30 +437,31 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v5
-        with:
-          path: files
-          merge-multiple: true
-
-      # Each file under the app's name and its old one, which copies from before the rename
+      # Every file under the app's name and its old one, which copies from before the rename
       # update from; stops here if one is missing that the release can't do without.
-      - name: Check the files and add their old names
+      - name: Check the files on the release
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: bash .github/scripts/release-files.sh "$VERSION" files
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | "\(.name) \(.size)"' |
+            bash .github/scripts/release-files.sh "$VERSION"
 
-      - name: Attach to release
+      # Published only if the release was already there (a draft with notes): one
+      # prepare created stays a draft to be given notes and published by hand.
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HOLD_LATEST: ${{ vars.HOLD_LATEST }}
+          EXISTED: ${{ needs.prepare.outputs.existed }}
         run: |
-          ls -l files
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name'
+          if [ "$EXISTED" = true ]; then
             gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$([ -n "$HOLD_LATEST" ] && echo false || echo true)"
           else
-            gh release create "$GITHUB_REF_NAME" files/* --draft --title "Aeri ${GITHUB_REF_NAME#v}" --notes ""
+            echo "No release existed before this run: left as a draft for notes."
           fi
 
   nightly:
@@ -397,17 +475,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v5
-        with:
-          path: files
-          merge-multiple: true
-
-      # Each file under the app's name and its old one, which copies from before the rename
+      # Every file under the app's name and its old one, which copies from before the rename
       # update from; stops here if one is missing that the release can't do without.
-      - name: Check the files and add their old names
+      - name: Check the files on the release
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: bash .github/scripts/release-files.sh "$VERSION" files
+        run: |
+          gh release view "v$VERSION" --json assets --jq '.assets[] | "\(.name) \(.size)"' |
+            bash .github/scripts/release-files.sh "$VERSION"
 
       # A draft until every file is attached, so the updater never sees it without them.
       # The notes: the commits since the last release or nightly that changed the app
@@ -418,9 +495,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          ls -l files
           tag="v$VERSION"
-          prev=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
+          # prepare already tagged this nightly, so exclude its own tag here.
+          prev=$(git describe --tags --abbrev=0 --match 'v*' --exclude "v$VERSION" HEAD 2>/dev/null || true)
           read -ra app <<< "$APP_PATHS"
           {
             echo "A nightly build of the newest changes. It may have rough edges."
@@ -432,8 +509,7 @@ jobs:
             fi
           } > notes.md
           cat notes.md
-          gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Aeri $VERSION" --notes-file notes.md
-          gh release edit "$tag" --draft=false --prerelease
+          gh release edit "$tag" --draft=false --prerelease --title "Aeri $VERSION" --notes-file notes.md
 
       # The newest few nightlies are plenty; delete the rest, tags too.
       - name: Remove old nightlies
